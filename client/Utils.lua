@@ -91,12 +91,12 @@ function FirstToUpper(str)
 end
 
 function IsPlayerAiming(player)
-    return (IsPlayerFreeAiming(player) or IsAimCamActive() or IsAimCamThirdPersonActive()) and
-    tonumber(GetSelectedPedWeapon(player)) ~= tonumber(GetHashKey("WEAPON_UNARMED"))
+    return (IsPlayerFreeAiming(player) or IsAimCamActive() or IsAimCamThirdPersonActive())
+        and GetSelectedPedWeapon(GetPlayerPed(player)) ~= `WEAPON_UNARMED`
 end
 
 function IsPedBusy(playerPed)
-    return IsEntityDead(playerPed) or IsPedRagdoll(playerPed) or IsPedGettingUp(playerPed) or IsPedInMeleeCombat(playerPed)
+    return not CanDoAction() or IsEntityDead(playerPed) or IsPedRagdoll(playerPed) or IsPedGettingUp(playerPed) or IsPedInMeleeCombat(playerPed)
 end
 
 function CanPlayerCrouchCrawl(ped)
@@ -128,6 +128,14 @@ function ChangeHeadingSmooth(playerPed, amount, time)
         Wait(wait)
         SetEntityHeading(playerPed, GetEntityHeading(playerPed) + test)
     end
+end
+
+function EmoteErrorMessage(msg)
+    TriggerEvent('chat:addMessage', {
+        color = { 255, 0, 0 },
+        multiline = true,
+        args = { "RPEmotes", msg }
+    })
 end
 
 function EmoteChatMessage(msg, multiline)
@@ -219,20 +227,17 @@ function NearbysOnCommand(source, args, raw)
 end
 
 function GetClosestPlayer()
-    local players = GetPlayers()
     local closestDistance = -1
     local closestPlayer
     local ped = PlayerPedId()
-    local pedCoords = GetEntityCoords(ped, false)
+    local pedCoords = GetEntityCoords(ped)
 
-    for index, value in ipairs(players) do
-        local target = GetPlayerPed(value)
+    for _, player in ipairs(GetPlayers()) do
+        local target = GetPlayerPed(player)
         if target ~= ped then
-            local targetCoords = GetEntityCoords(GetPlayerPed(value), false)
-            local distance = GetDistanceBetweenCoords(targetCoords["x"], targetCoords["y"], targetCoords["z"],
-                pedCoords["x"], pedCoords["y"], pedCoords["z"], true)
-            if (closestDistance == -1 or closestDistance > distance) then
-                closestPlayer = value
+            local distance = #(GetEntityCoords(target) - pedCoords)
+            if closestDistance == -1 or distance < closestDistance then
+                closestPlayer = player
                 closestDistance = distance
             end
         end
@@ -310,10 +315,13 @@ function SetupButtons(button)
     for i, btn in pairs(button) do
         PushScaleformMovieFunction(scaleform, "SET_DATA_SLOT")
         PushScaleformMovieFunctionParameterInt(i - 1)
-        ScaleformMovieMethodAddParamPlayerNameString(GetControlInstructionalButton(0, btn.key, true))
-        BeginTextCommandScaleformString("STRING")
-        AddTextComponentScaleform(Translate(btn.text))
-        EndTextCommandScaleformString()
+        if btn.key then
+            PushScaleformMovieMethodParameterButtonName(GetControlInstructionalButton(btn.controlGroup or 0, btn.key, true))
+        elseif btn.keys then
+            PushScaleformMovieMethodParameterButtonName(GetControlInstructionalButton(btn.controlGroup or 0, btn.keys[1], true))
+            PushScaleformMovieMethodParameterButtonName(GetControlInstructionalButton(btn.controlGroup or 0, btn.keys[2], true))
+        end
+        PushScaleformMovieFunctionParameterString(Translate(btn.text))
         PopScaleformMovieFunctionVoid()
     end
 
@@ -355,6 +363,7 @@ function HandleZoomAndCheckRotation(cam, fov)
             fov = current_fov
         end
         SetCamFov(cam, current_fov + (fov - current_fov) * 0.05)
+        SetEntityHeading(lPed, rotation.z) -- Otherwise, the player would be able to look behind them without their ped turning.
     else
         if IsControlJustPressed(0, 17) then -- Scrollup
             fov = math.max(fov - zoomspeed, fov_min)
@@ -402,6 +411,21 @@ function RouteEmoteToFunction(emoteName, emoteType, textureVariation)
     end
     EmoteCommandStart({ emoteName, textureVariation or 1 })
 end
+
+---Plays any public emote type through rpemotes' native handlers. Preferred
+---entry point for external resources.
+---@param emoteName string
+---@param emoteType EmoteType
+---@param textureVariation? integer
+---@return boolean
+CreateExport('Execute', function(emoteName, emoteType, textureVariation)
+    if not CONVERTED or type(emoteName) ~= 'string' or type(emoteType) ~= 'string' then
+        return false
+    end
+
+    RouteEmoteToFunction(emoteName, emoteType, textureVariation)
+    return true
+end)
 
 ----------------------------------------------------------------------
 
@@ -524,6 +548,12 @@ AddStateBagChangeHandler('rpemotes:props', nil, function(bagName, key, value, re
     end
 
     if type(value) == "table" and value.Emote ~= nil then
+        local emoteData = value.emoteType == EmoteType.SHARED and SharedEmoteData[value.Emote] or EmoteData[value.Emote]
+        if not emoteData or not emoteData.AnimationOptions or not emoteData.AnimationOptions.Prop then
+            DebugPrint("rpemotes:props statebag: no prop emote named", value.Emote)
+            return
+        end
+
         if not ServerProps[ped] then ServerProps[ped] = {} end
         -- Overly cautious? Maybe.
         local gameTime = GetGameTimer()
@@ -533,7 +563,6 @@ AddStateBagChangeHandler('rpemotes:props', nil, function(bagName, key, value, re
             Wait(0)
         end
         DebugPrint("time to finish loading ped (ms)", GetGameTimer() - gameTime)
-        local emoteData = value.emoteType == EmoteType.SHARED and SharedEmoteData[value.Emote] or EmoteData[value.Emote]
         addProps(emoteData.AnimationOptions, value.TextureVariation or nil, -1, ply)
     end
 end)

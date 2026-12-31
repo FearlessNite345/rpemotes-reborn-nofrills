@@ -43,7 +43,7 @@ return {
     ['handsup'] = "Hands up",
     ['notvalidkey'] = "is not a valid key.",
     ['keybinds'] = "Keybinds 🔢",
-    ['searchemotes'] = "🔍 Search for Emotes",
+    ['searchemotes'] = "🔍 Search All Emotes",
     ['searchinputtitle'] = "Search:",
     ['searchmenudesc'] = "result(s) for",
     ['searchnoresult'] = "No results for search",
@@ -87,6 +87,8 @@ return {
     ['keybind_slot'] = "Emote Slot %i",
     ['registered_keybind'] = "Emote (~g~%s~s~) added to keybind ~b~%s~s~",
     ['cleared_keybind'] = "Emote Slot %i has been cleared!",
+    ['empty_slot'] = "Empty Slot",
+    ['keybind_description'] = "This menu is to help you visualize the emotes that you have connected to a keybind, and the control that is used. \n\nYou can modify the key bindings in the GTA settings.",
     -- Commands descriptions
     ['cancel_emote'] = "Cancel current emote",
     ['crouch'] = "Crouch",
@@ -110,4 +112,11 @@ return {
     ['btn_remove_favorite'] = "Remove Favorite",
     ['addedtofavorites'] = "Emote (~g~%s~s~) added to favorites!",
     ['removedfromfavorites'] = "Emote (~g~%s~s~) removed from favorites!",
+    -- NUI-specific keybinds
+    ['btn_move'] = "Move",
+    ['btn_contextmenu'] = "More options",
+    ['btn_cursor'] = "(Hold) Toggle Cursor",
+    ['btn_cursor_toggle'] = "Toggle Cursor",
+    ['btn_move_faster'] = "(Hold) Move Faster",
+    ['filteremotes'] = "Filter %s 🔍",
 }

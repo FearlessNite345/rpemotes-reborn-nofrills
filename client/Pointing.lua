@@ -15,6 +15,7 @@ local function CanPlayerPoint()
         and not IsPedInjured(playerPed)
         and not IsPedInMeleeCombat(playerPed)
         and not IsPedRagdoll(playerPed)
+        and CanDoAction()
 end
 
 local function PointingStopped()
@@ -27,14 +28,8 @@ local function PointingStopped()
     end
     RemoveAnimDict("anim@mp_point")
     if Config.ReplayEmoteAfterPointing and IsInAnimation then
-        local emote = EmoteData[CurrentAnimationName]
-        if not emote then
-            return
-        end
-
         Wait(400)
-        DestroyAllProps()
-        OnEmotePlay(CurrentAnimationName, CurrentTextureVariation)
+        ReplayCurrentEmote()
     end
 end
 

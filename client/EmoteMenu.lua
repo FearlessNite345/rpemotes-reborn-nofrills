@@ -14,7 +14,7 @@ local isMenuProcessing = false
 local isWaitingForPed = false
 keybindMenu = nil -- Global variable. Scary!
 favoriteMenu = nil -- Global variable. Scary!
-local currentZoomState = false
+currentZoomState = false -- Global variable needed, so it can be used by `ShowPedMenu()` in NativeUI.
 local dataForKeybind = {}
 
 -- Tracks currently selected menu item for instruction button visibility
@@ -25,7 +25,7 @@ CurrentMenuSelection = {
 
 local function canPlayerEmote()
     local ped = PlayerPedId()
-    if IsEntityDead(ped) then
+    if IsEntityDead(ped) or not CanDoAction() then
         return false, Translate('dead')
     end
     if (IsPedSwimming(ped) or IsPedSwimmingUnderWater(ped)) and not Config.AllowInWater then
@@ -136,6 +136,23 @@ local function sortEmotesByLabel(emotes)
     end)
 end
 
+---@param emoteType EmoteType
+---@return table<string, table>
+local function dataTableFor(emoteType)
+    if emoteType == EmoteType.EXPRESSIONS then return ExpressionData end
+    if emoteType == EmoteType.WALKS then return WalkData end
+    if emoteType == EmoteType.SHARED then return SharedEmoteData end
+    return EmoteData
+end
+
+---@param emoteType EmoteType
+---@param emoteName string
+---@return boolean
+local function emoteExists(emoteType, emoteName)
+    local data = dataTableFor(emoteType)[emoteName]
+    return data ~= nil and (data.emoteType == nil or data.emoteType == emoteType)
+end
+
 --- Expands EmoteTypes in CustomCategories to actual emote names
 ---@return table<string, {name: string, emoteType: EmoteType}> -- Returns category name to array of emote names
 local function expandCustomCategories()
@@ -147,9 +164,9 @@ local function expandCustomCategories()
         for emoteType, emoteNames in pairs(emoteTypeMap) do
             -- Check if the array is empty (include all emotes of this type)
             if #emoteNames == 0 then
-                -- Include all emotes of this type from RP
-                if RP and RP[emoteType] then
-                    for emoteName in pairs(RP[emoteType]) do
+                -- Include all converted emotes of this type
+                for emoteName in pairs(dataTableFor(emoteType)) do
+                    if emoteExists(emoteType, emoteName) then
                         expanded[categoryName][#expanded[categoryName]+1] = {
                             name = emoteName,
                             emoteType = emoteType
@@ -160,7 +177,7 @@ local function expandCustomCategories()
                 -- Include only the specified emotes
                 for _, emoteName in ipairs(emoteNames) do
                     -- Verify it exists in the appropriate data structure
-                    if RP and RP[emoteType] and RP[emoteType][emoteName] then
+                    if emoteExists(emoteType, emoteName) then
                         expanded[categoryName][#expanded[categoryName]+1] = {
                             name = emoteName,
                             emoteType = emoteType
@@ -201,6 +218,10 @@ local subMenus = {}
 ---@type table<string, {name: string, emoteType: EmoteType}[]>
 local categoryToEmotes = {}
 
+-- Cached payload for the GetEmoteCatalog export. Built lazily on first call and
+-- invalidated whenever the animation list is (re)converted.
+local catalogCache = nil
+
 -- Emoji prefixes for different emote types
 local EMOTE_PREFIX = {
     [EmoteType.DANCES] = "🤼 ",
@@ -208,7 +229,7 @@ local EMOTE_PREFIX = {
     [EmoteType.PROP_EMOTES] = "📦 ",
 }
 
-local function shouldShowEmojiMenu()
+function ShouldShowEmojiMenu()
     if not Config.EmojiMenuEnabled then return false end
     if not Config.EmojiMenuAnimalsOnly then return true end
 
@@ -287,6 +308,51 @@ local function hidePreview()
     end
 end
 
+function CreatePreviewPed(emoteName, emoteType)
+    DebugPrint(emoteName, emoteType)
+    local emote = EmoteData[emoteName] or SharedEmoteData[emoteName]
+    if emoteType == EmoteType.EXPRESSIONS or (emote and isEmoteTypePreviewable(emote.emoteType)) then
+        DebugPrint("Emote is previewable")
+        -- Determine if we need zoom (for expressions/moods, we want a closer view)
+        local needsZoom = (emoteType == EmoteType.EXPRESSIONS)
+
+        -- Check if we're already showing this exact emote - if so, do nothing
+        if LastEmote.name == emoteName and hasClonedPed() then
+            return
+        end
+
+        -- If zoom state changed, we need to recreate the ped
+        if hasClonedPed() and currentZoomState ~= needsZoom then
+            ClosePedMenu()
+        end
+
+        -- Clear previous preview (ClearPedTaskPreview uses LastEmote to know what to clear)
+        if hasClonedPed() then
+            ClearPedTaskPreview()
+        end
+
+        -- Update LastEmote to new preview
+        LastEmote = {
+            name = emoteName,
+            emoteType = emoteType,
+        }
+
+        -- Show this emote
+        if hasClonedPed() then
+            -- Ped exists, just switch animation
+            EmoteMenuStartClone(emoteName, emoteType)
+        else
+            -- Ped doesn't exist, create it with appropriate zoom
+            currentZoomState = needsZoom
+            ShowPedMenu(needsZoom)
+            WaitForClonedPedThenPlayLastAnim()
+        end
+    else
+        hidePreview()
+    end
+    return true
+end
+
 --- Unified handler that updates CurrentMenuSelection, instruction buttons, and ped preview
 --- Called whenever menu selection changes (scroll, menu open, menu close)
 ---@param currentMenu table The menu to check for preview
@@ -347,45 +413,7 @@ local function onMenuItemHover(currentMenu)
     local emote = EmoteData[emoteName] or SharedEmoteData[emoteName]
 
     -- Check if the selected item is a previewable emote
-   -- Check if the selected item is a previewable emote
-    if emoteType == EmoteType.EXPRESSIONS or (emote and isEmoteTypePreviewable(emote.emoteType)) then
-        -- Determine if we need zoom (for expressions/moods, we want a closer view)
-        local needsZoom = (emoteType == EmoteType.EXPRESSIONS)
-
-        -- Check if we're already showing this exact emote - if so, do nothing
-        if LastEmote.name == emoteName and hasClonedPed() then
-            return
-        end
-
-        -- If zoom state changed, we need to recreate the ped
-        if hasClonedPed() and currentZoomState ~= needsZoom then
-            ClosePedMenu()
-        end
-
-        -- Clear previous preview (ClearPedTaskPreview uses LastEmote to know what to clear)
-        if hasClonedPed() then
-            ClearPedTaskPreview()
-        end
-
-        -- Update LastEmote to new preview
-        LastEmote = {
-            name = emoteName,
-            emoteType = emoteType,
-        }
-
-        -- Show this emote
-        if hasClonedPed() then
-            -- Ped exists, just switch animation
-            EmoteMenuStartClone(emoteName, emoteType)
-        else
-            -- Ped doesn't exist, create it with appropriate zoom
-            currentZoomState = needsZoom
-            ShowPedMenu(needsZoom)
-            WaitForClonedPedThenPlayLastAnim()
-        end
-    else
-        hidePreview()
-    end
+    CreatePreviewPed(emoteName, emoteType)
 end
 
 ---@param parent SubMenu|table
@@ -439,18 +467,24 @@ local function addKeybindMenu(parent)
         createSubMenu(parent, "keybinds", Translate("keybinds"))
     end
     local menu = subMenus["keybinds"]
+    local bindsForNUI = {}
 
     for id = 1, #Config.KeybindKeys do
-        local emoteData = GetResourceKvpString(string.format('%s_bind_%s', Config.keybindKVP, id))
+        local bindKVP = string.format('%s_bind_%s', Config.keybindKVP, id)
+        local emoteData = GetResourceKvpString(bindKVP)
         if emoteData and emoteData ~= "" then
             emoteData = json.decode(emoteData)
         end
-        local label = string.format("Slot %i: ~b~%s~s~ %s", id, (emoteData and EmoteTypeEmoji[emoteData.emoteType]) or "", (emoteData and emoteData.label) or "Empty Slot")
-        local description = string.format("This slot is bound to [ ~b~%s~s~ ]. You can change this in the in-game settings.", GetKeyForCommand("emoteSelect"..id))
+        local keyLabel = GetKeyForCommand("emoteSelect"..id)
+        local label = string.format("Slot %i: ~b~%s~s~ %s", id, (emoteData and EmoteTypeEmoji[emoteData.emoteType]) or "", (emoteData and emoteData.label) or Translate("empty_slot"))
+        local description = string.format("This slot is bound to [ ~b~%s~s~ ]. You can change this in the in-game settings.", keyLabel)
         local item = NativeUI.CreateItem(label, description)
+        bindsForNUI[bindKVP] = {id = id, emoteType = (emoteData and emoteData.emoteType) or "", emoteName = (emoteData and emoteData.emoteName) or "", emoteLabel = (emoteData and emoteData.label) or "", keyLabel = keyLabel, bindKVP = bindKVP}
         menu.menu:AddItem(item)
         menu.items[#menu.items+1] = {name = "slot_"..id}
     end
+
+    TriggerEvent("rpemotes:internal:sendKeybindsDataToNUI", bindsForNUI)
 
     menu.menu.OnItemSelect = function(_, item, index)
         if dataForKeybind.emoteName then
@@ -495,6 +529,7 @@ local function addFavoritesMenu(parent)
         local item = NativeUI.CreateItem(label, "")
         menu.menu:AddItem(item)
         menu.items[#menu.items+1] = {name = emoteData.name, label = emoteData.label, emoteType = emoteData.emoteType}
+        AddEmoteToNUIQueue({emoteName = emoteData.name, emoteType = emoteData.emoteType, label = emoteData.label, isFavorite = true, categoryName = "favorites", hasPermission = true})
     end
 
     menu.menu.OnItemSelect = function(_, __, index)
@@ -570,6 +605,7 @@ local function addEmoteMenu(menu)
                         local label = prefix .. data.label
                         addEmoteToMenu(categoryMenu.menu, categoryMenu.items, emoteName, label, string.format("/e (%s)", emoteName), data.emoteType)
                     end
+                    AddEmoteToNUIQueue({emoteName = emoteName, emoteType = emoteType, label = data.label, categoryName = categoryName, hasPermission = hasPermission})
                     ::continue::
                 end
             end
@@ -593,7 +629,34 @@ local function addEmoteMenu(menu)
     for _, emoteName in ipairs(emotesList) do
         local data = EmoteData[emoteName]
         addEmoteToMenu(emoteMenu.menu, emoteMenu.items, emoteName, data.label, string.format("/e (%s)", emoteName), data.emoteType)
+        AddEmoteToNUIQueue({emoteName = emoteName, emoteType = EmoteType.EMOTES, label = data.label, categoryName = EmoteType.EMOTES, hasPermission = true})
     end
+end
+
+function SearchEmotes(input)
+    local results = {}
+    for emoteName, emoteData in pairs(EmoteData) do
+        if matchesSearchTerm(emoteName, emoteData, input) then
+            -- Check model compatibility
+            if not CachedPlayerModel or IsModelCompatible(CachedPlayerModel, emoteName) then
+                results[#results + 1] = { table = emoteData.emoteType, name = emoteName, data = emoteData }
+            end
+        end
+    end
+
+    if Config.SharedEmotesEnabled then
+        for emoteName, emoteData in pairs(SharedEmoteData) do
+            if matchesSearchTerm(emoteName, emoteData, input) then
+                -- Also check model compat here.
+                if not CachedPlayerModel or IsModelCompatible(CachedPlayerModel, emoteName) then
+                    results[#results + 1] = { table = EmoteType.SHARED, name = emoteName, data = emoteData }
+                end
+            end
+        end
+    end
+    table.sort(results, function(a, b) return a.name < b.name end)
+
+    return results
 end
 
 if Config.Search then
@@ -609,7 +672,7 @@ if Config.Search then
         end
         _menuPool:RefreshIndex()
 
-    AddTextEntry("PM_NAME_CHALL", Translate('searchinputtitle'))
+        AddTextEntry("PM_NAME_CHALL", Translate('searchinputtitle'))
         DisplayOnscreenKeyboard(1, "PM_NAME_CHALL", "", "", "", "", "", 30)
         while UpdateOnscreenKeyboard() == 0 do
             DisableAllControlActions(0)
@@ -618,32 +681,13 @@ if Config.Search then
         local input = GetOnscreenKeyboardResult()
         if not input then return end
 
-        local results = {}
-        for emoteName, emoteData in pairs(EmoteData) do
-            if matchesSearchTerm(emoteName, emoteData, input) then
-                -- Check model compatibility
-                if not CachedPlayerModel or IsModelCompatible(CachedPlayerModel, emoteName) then
-                    results[#results + 1] = { table = emoteData.emoteType, name = emoteName, data = emoteData }
-                end
-            end
-        end
-
-        if Config.SharedEmotesEnabled then
-            for emoteName, emoteData in pairs(SharedEmoteData) do
-                if matchesSearchTerm(emoteName, emoteData, input) then
-                    results[#results + 1] = { table = EmoteType.SHARED, name = emoteName, data = emoteData }
-                end
-            end
-        end
-
+        local results = SearchEmotes(input)
         if #results <= 0 then
             SimpleNotify(string.format(Translate('searchnoresult')..' ~r~%s~w~', input))
-            return
         end
 
         local searchMenu = _menuPool:AddSubMenu(lastMenu, string.format('%s '..Translate('searchmenudesc')..' ~r~%s~w~', #results, input), "", true, true)
 
-        table.sort(results, function(a, b) return a.name < b.name end)
         for index, result in pairs(results) do
             local desc
             if result.table == EmoteType.SHARED then
@@ -767,6 +811,7 @@ local function addResetableDataMenu(input)
         item:Enabled(hasPermission)
         menu.menu:AddItem(item)
         menu.items[#menu.items+1] = {name = itemName, emoteType = input.emoteType}
+        AddEmoteToNUIQueue({emoteName = itemName, emoteType = input.emoteType, label = label, categoryName = input.emoteType, hasPermission = true})
     end
 
     menu.menu.OnItemSelect = function(_, item, index)
@@ -849,6 +894,7 @@ local function addEmojiMenu(parent)
         local item = NativeUI.CreateItem(label, "")
         menu.menu:AddItem(item)
         menu.items[#menu.items+1] = {name = emojiData.key, label = label, emoteType = EmoteType.EMOJI, key = index}
+        AddEmoteToNUIQueue({emoteName = emojiData.key, emoteType = EmoteType.EMOJI, label = label, categoryName = EmoteType.EMOJI, hasPermission = true})
     end
 
     menu.menu.OnItemSelect = function(_, __, index)
@@ -920,7 +966,7 @@ function OpenEmoteMenu()
 
     if placementState == PlacementState.PREVIEWING or placementState == PlacementState.WALKING then return end
 
-    local shouldHaveEmojiMenu = shouldShowEmojiMenu()
+    local shouldHaveEmojiMenu = ShouldShowEmojiMenu()
     local hasEmojiMenu = subMenus["emojis"] ~= nil
 
     if hasEmojiMenu ~= shouldHaveEmojiMenu then
@@ -930,15 +976,19 @@ function OpenEmoteMenu()
         RebuildKeybindEmoteMenu()
     end
 
-    if _menuPool:IsAnyMenuOpen() then
-        _menuPool:CloseAllMenus()
+    if Config.UseNUIMenu then
+        ToggleNUIMenu()
     else
-        -- Clean up any existing preview before opening
-        if hasClonedPed() then
-            ClosePedMenu()
+        if _menuPool:IsAnyMenuOpen() then
+            _menuPool:CloseAllMenus()
+        else
+            -- Clean up any existing preview before opening
+            if hasClonedPed() then
+                ClosePedMenu()
+            end
+            mainMenu:Visible(true)
+            processMenu()
         end
-        mainMenu:Visible(true)
-        processMenu()
     end
 end
 
@@ -1011,10 +1061,16 @@ local function convertToEmoteData(emoteName, emote)
     end
 end
 
-local function convertRP()
-    local newRP = {}
-    assert(RP ~= nil)
-    for emoteType, content in pairs(RP) do
+---Converts an animation list (EmoteType -> name -> data, same shape as RP) into
+---EmoteData, SharedEmoteData, ExpressionData and WalkData.
+---@param source table<EmoteType, table<string, table>>
+---@param resource? string the resource that owns these emotes, when added at runtime
+---@return integer count emotes stored
+local function convertEmotes(source, resource)
+    local newRP = EmoteData
+    local aliases = {}
+    local count = 0
+    for emoteType, content in pairs(source) do
         for emoteName, emoteData in pairs(content) do
             if Config.AdultEmotesDisabled and emoteData.AdultAnimation then
                 goto continue
@@ -1024,22 +1080,29 @@ local function convertRP()
                 goto continue
             end
 
+            if emoteData.AliasOf then
+                aliases[#aliases + 1] = {emoteType = emoteType, name = emoteName, data = emoteData}
+                goto continue
+            end
+
+            local previous = dataTableFor(emoteType)[emoteName]
+
             if emoteType == EmoteType.EXPRESSIONS then
-                if ExpressionData[emoteName] then
+                if ExpressionData[emoteName] and not emoteData.Replace then
                     print(string.format("WARNING - Duplicate expression name found: %s", emoteName))
                 end
                 emoteData.anim = emoteData[1]
                 emoteData.label = emoteData[2] or emoteName
                 ExpressionData[emoteName] = emoteData
             elseif emoteType == EmoteType.WALKS then
-                if WalkData[emoteName] then
+                if WalkData[emoteName] and not emoteData.Replace then
                     print(string.format("WARNING - Duplicate walk name found: %s", emoteName))
                 end
                 emoteData.anim = emoteData[1]
                 emoteData.label = emoteData[2] or emoteName
                 WalkData[emoteName] = emoteData
             elseif emoteType == EmoteType.SHARED then
-                if SharedEmoteData[emoteName] then
+                if SharedEmoteData[emoteName] and not emoteData.Replace then
                     print(string.format("WARNING - Duplicate shared emote name found: %s", emoteName))
                 end
 
@@ -1053,7 +1116,7 @@ local function convertRP()
                     SharedEmoteData[emoteName] = sharedEmote
                 end
             else
-                if newRP[emoteName] then
+                if newRP[emoteName] and not emoteData.Replace then
                     print(string.format(
                         "WARNING - Duplicate emote name found: %s in %s and %s",
                         emoteName, emoteType, newRP[emoteName].emoteType
@@ -1072,23 +1135,144 @@ local function convertRP()
                 newRP[emoteName].emoteType = emoteType
                 convertToEmoteData(emoteName, newRP[emoteName])
             end
+
+            if resource then
+                RuntimeEmotes.push(AceCategoryFromEmoteType[emoteType], emoteName, resource, previous, dataTableFor(emoteType)[emoteName])
+            end
+            count += 1
             ::continue::
         end
     end
-    EmoteData = newRP
 
+    for _, alias in ipairs(aliases) do
+        local target = dataTableFor(alias.emoteType)
+        if emoteExists(alias.emoteType, alias.data.AliasOf) then
+            local previous = target[alias.name]
+            if previous and not alias.data.Replace then
+                print(string.format("WARNING - Duplicate alias name found: %s", alias.name))
+            end
+            local copy = {}
+            for k, v in pairs(target[alias.data.AliasOf]) do
+                copy[k] = v
+            end
+            copy.label = alias.data.Label or copy.label
+            target[alias.name] = copy
+            if resource then
+                RuntimeEmotes.push(AceCategoryFromEmoteType[alias.emoteType], alias.name, resource, previous, copy)
+            end
+            count += 1
+        else
+            print(string.format("WARNING - Alias %s points to unknown %s emote: %s",
+                alias.name, alias.emoteType, tostring(alias.data.AliasOf)))
+        end
+    end
+
+    return count
+end
+
+local function refreshEmoteData()
     -- Expand custom categories after EmoteData is populated
     categoryToEmotes = expandCustomCategories()
+    TriggerEvent("rpemotes:internal:loadEmoteDataToNUI", EmoteData, categoryToEmotes)
+    catalogCache = nil
+end
 
+---@type {resource: string, emotes: table}[]?
+local pendingEmotes = {}
+
+local function convertRP()
+    assert(RP ~= nil)
+    convertEmotes(RP)
+    for _, pending in ipairs(pendingEmotes) do
+        convertEmotes(pending.emotes, pending.resource)
+    end
+    pendingEmotes = nil
+    refreshEmoteData()
     RP = nil
     CONVERTED = true
 end
+
+---Adds emotes at runtime, from another resource, in the same shape as
+---AnimationListCustom.lua (EmoteType -> name -> data). An entry
+---`{ AliasOf = "name", Label = "..." }` registers another name for an existing
+---emote of the same type, and `Replace = true` replaces an existing emote
+---without the duplicate warning. Emotes are removed (and replaced ones restored)
+---when the calling resource stops. Call the server export with the same table
+---so the server knows them too.
+---@param emotes table<EmoteType, table<string, table>>
+---@return integer count emotes added, or queued until the list is converted
+CreateExport('AddEmotes', function(emotes)
+    local resource = GetInvokingResource() or GetCurrentResourceName()
+    local clean, queued = RuntimeEmotes.sanitize(emotes)
+
+    if not CONVERTED then
+        pendingEmotes[#pendingEmotes + 1] = {resource = resource, emotes = clean}
+        return queued
+    end
+
+    local count = convertEmotes(clean, resource)
+    refreshEmoteData()
+    TriggerServerEvent('rpemotes:server:requestPermissions')
+    return count
+end)
+
+AddEventHandler('onClientResourceStop', function(resource)
+    if resource == GetCurrentResourceName() then return end
+
+    local changed = RuntimeEmotes.removeResource(resource, function(category, name, value)
+        dataTableFor(category)[name] = value
+    end)
+    if not changed then return end
+
+    refreshEmoteData()
+    TriggerServerEvent('rpemotes:server:requestPermissions')
+end)
+
+---Returns a flat, cached list of every emote (emotes, shared, expressions,
+---walks, emojis) for external menus. Entries keep rpemotes' own field names
+---(dict, anim, label, scenario, AnimationOptions, emoteType, ...); the consumer
+---adapts them to its own view model.Returns nil, 'catalog_not_ready' until 
+---the list has been converted.
+---@return table|nil entries
+---@return string|nil errorCode
+CreateExport('GetEmoteCatalog', function()
+    -- Wait for both the converted emote list AND the emoji table, otherwise an
+    -- early call would cache a snapshot with no emojis.
+    if not CONVERTED or not EmojiData then
+        return nil, 'catalog_not_ready'
+    end
+
+    if catalogCache then
+        return catalogCache
+    end
+
+    local entries = {}
+    local function push(name, data, emoteType)
+        local entry = { name = name, emoteType = data.emoteType or emoteType }
+        for k, v in pairs(data) do
+            if type(k) ~= 'number' then entry[k] = v end
+        end
+        entries[#entries + 1] = entry
+    end
+
+    for name, data in pairs(EmoteData)       do push(name, data) end
+    for name, data in pairs(SharedEmoteData) do push(name, data, EmoteType.SHARED) end
+    for name, data in pairs(ExpressionData)  do push(name, data, EmoteType.EXPRESSIONS) end
+    for name, data in pairs(WalkData)        do push(name, data, EmoteType.WALKS) end
+    for name, glyph in pairs(EmojiData or {}) do
+        entries[#entries + 1] = { name = name, emoteType = EmoteType.EMOJI, emoji = glyph }
+    end
+
+    catalogCache = entries
+    return catalogCache
+end)
 
 function InitMenu()
     while not (GetFavoriteEmotes and EmojiData and WalkMenuStart and GetKeyForCommand) do
         Wait(100)
     end
 
+    ResetNUIQueue()
     addEmoteMenu(mainMenu)
     addCancelEmote(mainMenu)
     if Config.Keybinding then
@@ -1101,7 +1285,7 @@ function InitMenu()
     if Config.ExpressionsEnabled then
         addFaceMenu(mainMenu)
     end
-    if shouldShowEmojiMenu() then
+    if ShouldShowEmojiMenu() then
         addEmojiMenu(mainMenu)
     end
 
@@ -1116,6 +1300,7 @@ function InitMenu()
     mainMenu.OnMenuClosed = function()
         ClosePedMenu()
     end
+    TriggerEvent("rpemotes:internal:sendMenuDataToNUI")
     _menuPool:RefreshIndex()
 end
 
@@ -1138,7 +1323,6 @@ function RebuildEmoteMenu()
 
     -- Rebuild the menu
     InitMenu()
-
     DebugPrint("Menu rebuilt for model compatibility")
 end
 

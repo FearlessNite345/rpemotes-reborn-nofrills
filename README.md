@@ -1,5 +1,4 @@
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/4c939484-1a0a-4772-afff-bb44aed6ea4a" />
-
+<img width="1920" height="1080" alt="rpemotesrebornbanner" src="https://github.com/user-attachments/assets/a515b5ed-da1b-45d4-9a1d-b83399ba9d17" />
 
 Rpemotes-reborn is a community-driven FiveM emote menu allowing players to express themselves in roleplay with custom animations, countless facial expressions, walk styles, and props.
 
@@ -80,7 +79,8 @@ Find our documentation [here](https://rpemotes-reborn.gitbook.io/guide)
 The rpemotes-reborn resource has the following exports:
 
 ```lua
-exports["rpemotes-reborn"]:EmoteCommandStart(emoteName, textureVariation)
+exports["rpemotes-reborn"]:EmoteCommandStart(emoteName, textureVariation) -- deprecated, prefer Execute() below
+exports["rpemotes-reborn"]:Execute(emoteName, emoteType, textureVariation) -- plays any emote type through its native handler
 exports["rpemotes-reborn"]:EmoteCancel(forceCancel) – forceCancel is optional
 exports["rpemotes-reborn"]:IsPlayerCrouched()
 exports["rpemotes-reborn"]:IsPlayerProne()
@@ -95,16 +95,55 @@ exports["rpemotes-reborn"]:toggleNewscam()
 exports["rpemotes-reborn"]:getWalkstyle() -- Gets walk style of player, used to detect certain walk. useful for applying effects while doing certain walks like tripping or other "funny" effects.
 exports["rpemotes-reborn"]:setWalkstyle(name, force) -- name = "move_m@alien" or any other, force = optional bool. Lets you set or force a walk style, useful for scripts like retrieving a style before drinking and restoring it after sobering up.
 exports["rpemotes-reborn"]:toggleWalkstyle(bool, message) -- bool to allow the user to change their walkstyle in the menu or not / message to show the user (optional, default is :"You are unable to change your walking style right now.")"
+exports["rpemotes-reborn"]:GetEmoteCatalog() -- Returns the merged emote list (emotes, shared, expressions, walks, emojis)
 ```
 
-Having issues with players using emotes when/where they're not supposed to? Use the following where needed. This would be somewhere like if you want to disable emotes in jail or when someone is handcuffed/escorted. We've also added one for blocking emote cancels!
+`GetEmoteCatalog()` is a client export intended for external menu resources. It
+returns `nil, "catalog_not_ready"` until the animation list has been converted,
+then a cached list (rebuilt only when the list is reconverted), so it is safe to
+call repeatedly. The result is a flat array of every emote, shared emote,
+expression, walk and emoji. Each entry carries `name` and `emoteType` plus the
+internal fields the conversion pass produced (`dict`, `anim`, `label`,
+`scenario`, `AnimationOptions`, ...); emoji entries carry `name`, `emoteType` and
+`emoji` (the glyph). The shape mirrors rpemotes' internal data, so consumers adapt
+it to their own view model.
+
+Other resources can add emotes at runtime, without editing
+`AnimationListCustom.lua`. `AddEmotes(emotes)` exists on the client (plays them)
+and on the server (permissions and the data the server validates); call both with
+the same table, in any order. The table uses the same shape as
+`AnimationListCustom.lua`, and invalid entries are skipped with a warning. An entry
+with `AliasOf` registers another name for an emote of the same type that already
+exists when the call is made, which is handy for translated commands; it copies the
+target, so it stays until its own resource stops. `Replace = true` replaces an
+existing emote of the same name without the duplicate warning. When several resources
+add the same name, the last one wins. When a resource stops, its emotes are removed
+and the name goes back to the most recent owner still running, or to the original
+emote, in any stop order. Custom `.ycd` files still have to be streamed by the
+calling resource.
 
 ```lua
-LocalPlayer.state:set('canEmote', false, true) -- Blocks players from emoting
-LocalPlayer.state:set('canEmote', true, true) -- Allows players to emote
+local emotes = {
+    Emotes = {
+        ["mylean"] = { "anim@amb@clubhouse@bar@drink@idle_a", "idle_a_bartender", "My Lean", AnimationOptions = { EmoteLoop = true } },
+        ["fixcar"] = { AliasOf = "mechanic", Label = "Fix Car" },
+    },
+    Walks = {
+        ["Snob"] = { AliasOf = "Arrogant" },
+    },
+}
 
-LocalPlayer.state:set('canCancel', false, true) -- Blocks players from using emote cancel
-LocalPlayer.state:set('canCancel', true, true) -- Allows players to use emote cancel
+exports["rpemotes-reborn"]:AddEmotes(emotes) -- same call on the client and on the server
+```
+
+Having issues with players using emotes when/where they're not supposed to? Use the following on the server where needed. This would be somewhere like if you want to disable emotes in jail or when someone is handcuffed/escorted. We've also added one for blocking emote cancels! State bags are set server-side so this works with `sv_stateBagStrictMode` enabled.
+
+```lua
+Player(source).state:set('canEmote', false, true) -- Blocks players from emoting
+Player(source).state:set('canEmote', true, true) -- Allows players to emote
+
+Player(source).state:set('canCancel', false, true) -- Blocks players from using emote cancel
+Player(source).state:set('canCancel', true, true) -- Allows players to use emote cancel
 ```
 
 # Menu Keybind 🎛️
@@ -229,7 +268,12 @@ Just want to remove them? Delete the following walk styles from Animationlist.lu
 
 Bigfoot, Hurry, Hurry2, Hurry3, Flee, Flee2, Flee3, Flee4, and Flee5
 
-# No Idle Cam 📷
+# No Idle Animations or Idle Cam  📷
+
+By default, we ship empty idle animation overrides in rpemotes-reborn that stop default male and female peds from playing GTA's random
+idle "fidget" animations like scratching, nose-picking, and weight-shifting while standing still.
+
+To re-enable them, delete the following folder: `stream/[Custom Emotes]/noidleanimations/` 
 
 No Idle Cam allows players to disable the idle camera animation on foot and in vehicle, making RP scenarios, streaming on Twitch, or just general gameplay just a little more enjoyable.
 

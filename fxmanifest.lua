@@ -1,9 +1,8 @@
 fx_version 'cerulean'
 game 'gta5'
 description 'rpemotes-reborn'
-version '2.0.4'
+version '2.2.1'
 
-lua54 'yes'
 use_experimental_fxv2_oal 'yes'
 
 provide "rpemotes"
@@ -13,10 +12,15 @@ dependencies {
     '/onesync'
 }
 
+ui_page 'client/NUI/index.html'
+
 files {
     'conditionalanims.meta',
     'header.png',
-    'locales/*.lua'
+    'locales/*.lua',
+    'client/NUI/js/*.js',
+    'client/NUI/css/*.css',
+    'client/NUI/index.html',
 }
 
 -- Unlocks idle Animations from GTA:O when using motorcycles, dirt bikes, etc
@@ -27,6 +31,7 @@ shared_scripts {
     'locale.lua',
     'config.lua',
     'shared/ModelCompat.lua',
+    'shared/RuntimeEmotes.lua',
 }
 
 server_scripts {
@@ -47,6 +52,7 @@ client_scripts {
     'client/Emote.lua',
     'client/GroupEmote.lua',
     'client/EmoteMenu.lua',
+    'client/NUI/EmoteMenuNUI.lua',
     'client/Expressions.lua',
     'client/Handsup.lua',
     'client/Keybinds.lua',
