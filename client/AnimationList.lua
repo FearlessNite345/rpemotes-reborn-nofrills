@@ -15650,24 +15650,6 @@ RP.PropEmotes = {
             onFootFlag = AnimFlag.MOVING,
         }
     },
-    ["protest3"] = {
-        "rcmnigel1d",
-        "base_club_shoulder",
-        "Protest 3 - BLM",
-        AnimationOptions = {
-            Prop = "scully_blm",
-            PropBone = 57005,
-            PropPlacement = {
-                0.1820,
-                0.2400,
-                0.0600,
-                -69.3774235,
-                5.914205,
-                -13.957235
-            },
-            onFootFlag = AnimFlag.MOVING,
-        }
-    },
     ["protest4"] = {
         "rcmnigel1d",
         "base_club_shoulder",
